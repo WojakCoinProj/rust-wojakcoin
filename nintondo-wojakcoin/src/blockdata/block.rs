@@ -134,13 +134,9 @@ impl Decodable for Header {
         let bits = Decodable::consensus_decode_from_finite_reader(d)?;
         let nonce = Decodable::consensus_decode_from_finite_reader(d)?;
 
-        let auxpow = if version.to_consensus() & (1 << 8) != 0 {
-            Some(Decodable::consensus_decode_from_finite_reader(d)?)
-        } else {
-            None
-        };
-
-        Ok(Self { bits, merkle_root, nonce, time, prev_blockhash, version, auxpow })
+        // Wojakcoin has no merged mining: nothing follows the 80-byte header, whatever
+        // the version bits are (bit 8 is an ordinary bit, set by 14 mainnet blocks).
+        Ok(Self { bits, merkle_root, nonce, time, prev_blockhash, version, auxpow: None })
     }
 
     #[inline]
@@ -154,13 +150,8 @@ impl Decodable for Header {
         let bits = Decodable::consensus_decode(d.by_ref())?;
         let nonce = Decodable::consensus_decode(d.by_ref())?;
 
-        let auxpow = if version.to_consensus() & (1 << 8) != 0 {
-            Some(Decodable::consensus_decode(d.by_ref())?)
-        } else {
-            None
-        };
-
-        Ok(Self { bits, merkle_root, nonce, time, prev_blockhash, version, auxpow })
+        // See the note in `consensus_decode_from_finite_reader`.
+        Ok(Self { bits, merkle_root, nonce, time, prev_blockhash, version, auxpow: None })
     }
 }
 
@@ -174,8 +165,8 @@ impl Encodable for Header {
         len += self.time.consensus_encode(s)?;
         len += self.bits.consensus_encode(s)?;
         len += self.nonce.consensus_encode(s)?;
-        if self.version.to_consensus() & (1 << 8) != 0 {
-            len += self.auxpow.as_ref().unwrap().consensus_encode(s)?;
+        if let Some(auxpow) = self.auxpow.as_ref() {
+            len += auxpow.consensus_encode(s)?;
         }
 
         Ok(len)
@@ -737,6 +728,21 @@ mod tests {
         assert!(!segwit_signal.is_signalling_soft_fork(0));
         assert!(segwit_signal.is_signalling_soft_fork(1));
         assert!(!segwit_signal.is_signalling_soft_fork(2));
+    }
+
+    // Wojakcoin mainnet block 236,697: header version 0x25380100 has bit 8 set, but
+    // wojakcoind has no merged mining and the block is header + one coinbase tx.
+    const WJK_BLOCK_236697: &str = "0001382579e187b06a96c325383b3133baabf0c3495f42f617209f735c0000000000000087e1c58dffdb64629b1e76da112a4dda058669090d2fa5dfb3221a4e2014c188ba00f16add3c62190fb3de1f0102000000010000000000000000000000000000000000000000000000000000000000000000ffffffff1903999c03e9050ff5dd0400002f536f6c6f70726f6a6563742fffffffff03008d380c010000001976a9141cdbee430144d3a3a7c5fa77bdb4447139c6e8f788ac0084d7170000000017a9146a3856b1a911fc28344dc06626581da70f49f36f8700e1f5050000000017a9144cc738a67c2c46ae95639de9c3f715a65c88aae68700000000";
+
+    #[test]
+    fn wojakcoin_block_with_version_bit_8_has_no_auxpow() {
+        let raw = hex!(WJK_BLOCK_236697);
+        let block: Block = deserialize(&raw).expect("block 236697 must decode");
+        assert_eq!(block.header.version.to_consensus(), 0x25380100);
+        assert!(block.header.auxpow.is_none());
+        assert_eq!(block.txdata.len(), 1);
+        assert_eq!(block.block_hash().to_string(), "00000000000000330e688a5b5ced63ea40b3c2b70e58bfc320e563fd8384e03e");
+        assert_eq!(serialize(&block), raw);
     }
 }
 
